@@ -14,27 +14,43 @@
 * Allow for variance between Standard and Basic Azure Load Balancer SKUs
 * Describe how cloud-controller-azure should reconcile changes between the current state of the Azure Load Balancer and the desired state in the configuration.
 
+# Definitions
+* Service - A Kubernetes Service Definition (v1.Service)
+* service port - the port definition object in v1.Service.spec.ports
+* health probe port - the desired port for health checks
+* appProtocol
 
 # Scenarios
 ## Single Health Probe for all ports on a single service
-This scenario can be occur to whenever externalTrafficPolicy: Local is set, or because of a specific behavior of a service that uses a single health check to represent the health of multiple ports (such as Istio Ingress Gateway).
-
-In the externalTrafficPolicy: Local scenario, a special podPresenceMonitor service offers an HTTP health probe to determine whether there is a healthy instance of a pod on a specific node. The port is represented in the Service spec as "healthCheckNodePort"
+Certain services (such as Istio Ingress Gateway) use a single health endpoint for all ports and protocols in a Service entry. 
 
 * A single LoadBalancer service contains between 1 and N service ports, such as HTTPS, HTTP, or even UDP or TCP ports.
-* The health check port for this service port is not the same as the service port nodePort
-* The health check protocol for this service may or may not be the same as the service port appProtocol
+* The health probe port for this service port is not the same as the service port nodePort
+* The health probe protocol for this service port may or may not be the same as the service port appProtocol
+
+In this case we expect that
+* A single health probe is created for this Service.
+* Each load balancing rule created for this service (one per service port) will use the single health probe as the health check
+
+ 
+### externalTrafficPolicy: Local
+When a service has the externalTrafficPolicy set to *Local*, Kubernetes will automatically create a special "podPresenceMonitor" Http health check endpoint.
+This endpoint represents a single check that tells you whether a specific node contains active pods for the service. This is represented in the v1.Service api as "healthCheckNodePort" and is only available for externalTrafficPolicy:Local
+
+When externalTrafficPolicy is local, all service ports in a service must use the health probe pointing to the podPresenceMonitor. 
 
 
 ## Independent health probes for each service port
-One of the most common LoadBalancer service scenarios is basic HTTP/HTTPS ingress using popular ingress controllers like ingress-nginx. In this scenario
+One of the most common LoadBalancer service scenarios is basic HTTP/HTTPS ingress using popular ingress controllers like ingress-nginx. 
+In this scenario:
 
-* A single LoadBalancer service contains multiple ports, such as HTTP and HTTPS
-* Each port is independent of the other, and has its own health check.
-* The listening service (e.g. ingress-nginx) provides a health check per service port (http://ip:443/
-* The health check is provided by the listening service, not by podPresence Health Check (e.g. externalTrafficPolicy: Cluster)
+* A single LoadBalancer service contains between 1 and N service ports, such as HTTP and HTTPS
+* The health probe port for this service port is *usually* the same as the service port nodePort, but not always.
+* The health probe protocol for this service port is *usually* the same as the service port appProtocol, but not always.
 
-In this circumstance the ideal health probe would leverage either HTTP or HTTPS probes
+In this case we expect that
+* One health probe is created **per servicePort**
+* Each load balancing rule created for this service (one per service port) will use a health probe created for that service port.
 
 ```yaml
 apiVersion: v1
@@ -71,10 +87,15 @@ spec:
 ```
 
 ## Mixed Scenario - Some ports share a healthcheck, other ports share a different healthcheck
-work in progress...
-
+In a single service we may have combinations of the above.
 
 # Design
+
+Configuring Azure Load Balancer for Kubernetes services involves the following components:
+* Load Balancer 
+* Frontend IP Configuration - The IP address used to access the load balanced Service. There is one Frontend IP per Kubernetes LoadBalancer Service.
+* Load Balancing Rule -
+* Backend Pools - A pointer to a list of Virtual Machines or Virtual Machine Scale Sets that will
 
 * The system should select the most specific, correct load balancer rule available for the port in question. In this question 
 # Appendix
